@@ -7,9 +7,30 @@ function indexedQuery(query){
 
 // Keep only normalized names in RAM. Full records stay on disk and are read
 // only after the cheap name predicate accepts a candidate.
+// SQLite rowids are usually dense. Pages avoid a Map entry per filename
+// without allocating space for gaps between deleted ranges.
+const pageSize=256;
+class NamePages {
+  pages=new Map();
+  size=0;
+  set(id,name){
+    const base=id-id%pageSize;
+    let page=this.pages.get(base);
+    if(!page){page={items:new Array(pageSize),count:0};this.pages.set(base,page);}
+    if(page.items[id-base]===undefined){page.count++;this.size++;}
+    page.items[id-base]=name;
+  }
+  delete(id){
+    const base=id-id%pageSize,page=this.pages.get(base);
+    if(page?.items[id-base]===undefined)return;
+    page.items[id-base]=undefined;
+    this.size--;
+    if(!--page.count)this.pages.delete(base);
+  }
+}
 class NameSearch {
   constructor(db){
-    this.db=db;this.names=new Map();this.ready=false;this.loading=null;
+    this.db=db;this.names=new NamePages();this.ready=false;this.loading=null;
     this.lookup=db.prepare('SELECT e.record FROM search_names n JOIN entries e ON e.id=n.id WHERE n.rowid=?');
     this.identity=db.prepare('SELECT rowid,name FROM search_names WHERE id=?');
   }
@@ -38,17 +59,28 @@ class NameSearch {
     const literals=words.map(word=>word.replace(/"/g,'')).filter(word=>!['path:','size:'].some(prefix=>word.startsWith(prefix)));
     const plain=(filter==='all'||filter==='recent')&&literals.every(word=>!word.startsWith('ext:')&&!/[?*]/.test(word));
     // Reuse the probe rather than allocating a million temporary objects.
-    const probe={name:'',directory:false};let scanned=0;
-    for(const [rowid,name] of this.names){
-      probe.name=name;
-      let accepted=true;
-      if(plain){for(const word of literals)if(!name.includes(word)){accepted=false;break;}}
-      else accepted=accepts(probe);
-      if(accepted){
-        const row=this.lookup.get(rowid);if(row)yield JSON.parse(row.record);
+    const probe={name:'',directory:false},single=plain&&literals.length===1?literals[0]:null;
+    let scanned=0;
+    for(const [base,page] of this.names.pages){
+      const items=page.items;
+      for(let offset=0;offset<items.length;offset++){
+        const name=items[offset];
+        if(name===undefined)continue;
+        if(single!==null){
+          if(!name.includes(single))continue;
+        }else if(plain){
+          let accepted=true;
+          for(const word of literals)if(!name.includes(word)){accepted=false;break;}
+          if(!accepted)continue;
+        }else{
+          probe.name=name;
+          if(!accepts(probe))continue;
+        }
+        const row=this.lookup.get(base+offset);
+        if(row)yield JSON.parse(row.record);
       }
-      // Yield even when nothing matches, so obsolete requests can be cancelled.
-      if(++scanned%2048===0)yield null;
+      // Keep cancellation responsive even across empty slots.
+      if(++scanned%8===0)yield null;
     }
   }
 }

@@ -191,7 +191,7 @@ function renderPane(index) {
 function renderRows(index) {
   const pane = state.panes[index], tab = tabOf(pane), element = pane.element;
   element.querySelector('.file-table')?.cancelMarquee?.();
-  const rows = element.querySelector('.rows'),sorted=visibleSorted(index);clearSystemIcons(rows);pane.visibleEntries=sorted;
+  const rows = element.querySelector('.rows'),sorted=tab.loading||tab.error?[]:visibleSorted(index);clearSystemIcons(rows);pane.visibleEntries=sorted;
   if (tab.loading || tab.error || !sorted.length) {
     rows.innerHTML = `<div class="empty-state">${icon(tab.search?'search':'folder')}<strong>${tab.loading?'불러오는 중…':tab.error?'폴더를 열 수 없습니다':tab.search?'검색 결과가 없습니다':'폴더가 비어 있습니다'}</strong><small>${escapeHTML(tab.error || (tab.search?'다른 파일명을 입력하거나 검색 폴더를 추가해보세요.':'새 폴더를 만들거나 다른 경로로 이동하세요.'))}</small></div>`;
   } else {

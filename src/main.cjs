@@ -13,6 +13,8 @@ const {AppUpdater}=require('./updater.cjs');
 const {WatchManager}=require('./watch-manager.cjs');
 const windowsShell=require('./windows-shell.cjs');
 const terminalLauncher=require('./terminal.cjs');
+const folderReader=new (require('./folder-reader.cjs').FolderReader)(async directory=>{const data=await listDirectory(directory);data.entries=await enrich(data.entries);return data;});
+const folderNames=new Intl.Collator('ko',{numeric:true});
 const fileIcons=new (require('./file-icons.cjs').FileIcons)(async file=>{const icon=await app.getFileIcon(file,{size:'normal'});return icon.isEmpty()?null:icon.toDataURL();});
 const {preview}=require('./file-preview.cjs');
 const {normalize:normalizeNavigation}=require('./navigation-state.cjs');
@@ -275,8 +277,8 @@ async function readDrives(){
     return { places, drives, roots, automaticRoots, networkDrives, layout, zoomFactor, indexStatus, jobs:operations.snapshot(), undo:undo.snapshot(), updater:updater.snapshot(), version: app.getVersion(), smoke };
   });
   handle('files:validate-folder',async value=>{const folder=localPath(value);if(!(await fs.stat(folder)).isDirectory())throw new Error('폴더 경로를 입력하세요.');return folder;});
-  handle('files:folders',async value=>{const folder=localPath(value),items=await fs.readdir(folder,{withFileTypes:true});const entries=items.filter(item=>item.isDirectory()&&!item.isSymbolicLink()&&!item.name.startsWith('.quadfinder-')).map(item=>({name:item.name,path:path.join(folder,item.name),directory:true}));return (await enrich(entries)).filter(entry=>!entry.hidden).sort((a,b)=>a.name.localeCompare(b.name,'ko',{numeric:true}));});
-  handle('files:list',async value=>{const data=await listDirectory(value);data.entries=await enrich(data.entries);return data;});
+  handle('files:folders',async value=>{const folder=localPath(value),items=await fs.readdir(folder,{withFileTypes:true});const entries=items.filter(item=>item.isDirectory()&&!item.isSymbolicLink()&&!item.name.startsWith('.quadfinder-')).map(item=>({name:item.name,path:path.join(folder,item.name),directory:true}));return (await enrich(entries)).filter(entry=>!entry.hidden).sort((a,b)=>folderNames.compare(a.name,b.name));});
+  handle('files:list',value=>folderReader.list(value));
   handle('files:preview',value=>preview(value,{thumbnail:async file=>{const image=await nativeImage.createThumbnailFromPath(file,{width:1200,height:900});const size=nativeImage.createFromPath(file).getSize();return {image:image.toDataURL(),width:size.width,height:size.height};},pdfURL:file=>{const token=require('node:crypto').randomUUID();if(pdfPreviews.size>=64)pdfPreviews.delete(pdfPreviews.keys().next().value);pdfPreviews.set(token,{file,time:Date.now()});return 'quadfinder://preview/'+token;}}));
   ipcMain.on('files:drag-start',(event,input)=>{
     if(event.sender!==window?.webContents||event.senderFrame!==window.webContents.mainFrame)return;
@@ -537,4 +539,4 @@ async function readDrives(){
 app.on('second-instance',()=>{if(window){if(window.isMinimized())window.restore();window.show();window.focus();}});
 if(ownsInstance)app.whenReady().then(setup).catch(error => { console.error(error); app.exit(1); });
 app.on('window-all-closed', () => app.quit());
-app.on('before-quit', event => {if(operations?.active()){event.preventDefault();window?.show();return;}if(zoomSaveTimer){event.preventDefault();clearTimeout(zoomSaveTimer);zoomSaveTimer=null;writeSettings({}).then(()=>app.quit()).catch(error=>send('view:error',error.message));return;}updater?.stop();clearTimeout(menuWarmTimer);windowsShell.closeMenu();worker?.terminate();rootWatchers.close();folderWatchers.close();clearTimeout(recoveryTimer);clearTimeout(indexTimer);clearTimeout(changedTimer);});
+app.on('before-quit', event => {if(operations?.active()){event.preventDefault();window?.show();return;}if(zoomSaveTimer){event.preventDefault();clearTimeout(zoomSaveTimer);zoomSaveTimer=null;writeSettings({}).then(()=>app.quit()).catch(error=>send('view:error',error.message));return;}folderReader.close();updater?.stop();clearTimeout(menuWarmTimer);windowsShell.closeMenu();worker?.terminate();rootWatchers.close();folderWatchers.close();clearTimeout(recoveryTimer);clearTimeout(indexTimer);clearTimeout(changedTimer);});

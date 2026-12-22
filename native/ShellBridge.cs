@@ -72,9 +72,18 @@ class ShellBridge : Form {
         if(verb==null){
           ShowInTaskbar=false;FormBorderStyle=FormBorderStyle.None;Opacity=0;Width=1;Height=1;StartPosition=FormStartPosition.Manual;
           Left=Convert.ToInt32(input["x"]);Top=Convert.ToInt32(input["y"]);Show();Activate();FocusMenu(input);
-          Form testFocus=null;System.Windows.Forms.Timer dismiss=null;if((string)input["mode"]=="dismiss-test"){dismiss=new System.Windows.Forms.Timer();dismiss.Interval=500;dismiss.Tick+=delegate{dismiss.Stop();string action=input.ContainsKey("dismissAction")?(string)input["dismissAction"]:"cancel";if(action=="escape")PostMessage(Handle,0x100,new IntPtr(27),IntPtr.Zero);else if(action=="deactivate"){testFocus=new Form();testFocus.Show();testFocus.Activate();}else EndMenu();};dismiss.Start();}
-          trackingMenu=true;try{command=TrackPopupMenuEx(popup,0x100|0x2,Left,Top,Handle,IntPtr.Zero);}
-          finally{trackingMenu=false;PostMessage(Handle,0,IntPtr.Zero,IntPtr.Zero);Hide();if(dismiss!=null)dismiss.Dispose();if(testFocus!=null)testFocus.Dispose();}
+          Form testFocus=null;System.Windows.Forms.Timer dismiss=null;if((string)input["mode"]=="dismiss-test"){dismiss=new System.Windows.Forms.Timer();dismiss.Interval=500;dismiss.Tick+=delegate{dismiss.Stop();string action=input.ContainsKey("dismissAction")?(string)input["dismissAction"]:"cancel";if(action=="escape")PostMessage(Handle,0x100,new IntPtr(27),IntPtr.Zero);else if(action=="deactivate"){testFocus=new Form();testFocus.Show();SetActiveWindow(testFocus.Handle);}else EndMenu();};dismiss.Start();}
+          // A background popup can miss OnDeactivate when Windows denies foreground activation.
+          int inactiveTicks=0;
+          var focusWatch=new System.Windows.Forms.Timer{Interval=100};
+          focusWatch.Tick+=delegate{
+            IntPtr active=GetActiveWindow(),foreground=GetForegroundWindow();
+            if((active!=IntPtr.Zero&&active!=Handle)||
+               (foreground!=Handle&&++inactiveTicks>=7))EndMenu();
+            if(foreground==Handle)inactiveTicks=0;
+          };
+          trackingMenu=true;try{focusWatch.Start();command=TrackPopupMenuEx(popup,0x100|0x2,Left,Top,Handle,IntPtr.Zero);}
+          finally{focusWatch.Dispose();trackingMenu=false;PostMessage(Handle,0,IntPtr.Zero,IntPtr.Zero);Hide();if(dismiss!=null)dismiss.Dispose();if(testFocus!=null)testFocus.Dispose();}
           if(command==0)return new {cancelled=true};
           if(hostCommands.ContainsKey(command))return new {action=hostCommands[command],handledByApp=true};
           var buffer=new StringBuilder(256);menu.GetCommandString(new UIntPtr(command-1),0,IntPtr.Zero,buffer,256);verb=buffer.ToString();
@@ -194,6 +203,8 @@ class ShellBridge : Form {
   [DllImport("kernel32.dll")]static extern uint GetCurrentThreadId();
   [DllImport("user32.dll")]static extern bool AttachThreadInput(uint from,uint to,bool attach);
   [DllImport("user32.dll")]static extern IntPtr GetForegroundWindow();
+  [DllImport("user32.dll")]static extern IntPtr GetActiveWindow();
+  [DllImport("user32.dll")]static extern IntPtr SetActiveWindow(IntPtr window);
   [DllImport("shell32.dll",CharSet=CharSet.Unicode)]static extern bool SHObjectProperties(IntPtr owner,uint type,string path,string page);
   [DllImport("user32.dll",EntryPoint="SetWindowLongPtrW")]static extern IntPtr SetWindowLongPtr(IntPtr window,int index,IntPtr value);
   [DllImport("user32.dll")]static extern bool SetWindowPos(IntPtr window,IntPtr after,int x,int y,int width,int height,uint flags);

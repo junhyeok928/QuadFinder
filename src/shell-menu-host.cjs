@@ -35,7 +35,7 @@ class ShellMenuHost{
     this.reference(session,true);
     return new Promise((resolve,reject)=>{
       session.pending={resolve,reject};
-      if(input.mode!=='menu')session.timer=setTimeout(()=>session.fail(new Error('Windows 셸 응답 시간이 초과되었습니다.')),15000);
+      if(input.mode!=='menu')session.timer=setTimeout(()=>session.fail(new Error('Windows 셸 응답 시간이 초과되었습니다. '+input.mode+' '+(input.dismissAction||''))),15000);
       session.child.stdin.write(JSON.stringify(input)+'\n',error=>{if(error)session.fail(error);});
     });
   }
